@@ -6,6 +6,7 @@ import { addMonths, currentMonth, daysInMonth, isMonth, monthLabel, today, weekd
 import { feeStatus } from "@/lib/fees";
 import { getSettings } from "@/lib/settings";
 import { one, type SP } from "@/lib/nav";
+import { onlinePaymentsEnabled, syncOpenLinks } from "@/lib/razorpay";
 
 export const metadata: Metadata = {
   title: "Attendance",
@@ -19,8 +20,8 @@ export default async function ParentView({ params, searchParams }: { params: Pro
   const sp = await searchParams;
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) notFound();
 
-  const s = await q1<{ id: number; name: string; student_no: string; fees_from: string; active: boolean; batch_name: string | null; schedule: string | null; created: string }>(
-    `select s.id, s.name, s.student_no, s.fees_from, s.active, b.name as batch_name, b.schedule,
+  const s = await q1<{ id: number; name: string; student_no: string; fees_from: string; active: boolean; monthly_fee: number; batch_name: string | null; schedule: string | null; created: string }>(
+    `select s.id, s.name, s.student_no, s.fees_from, s.active, s.monthly_fee, b.name as batch_name, b.schedule,
             to_char(s.created_at, 'YYYY-MM') as created
        from students s left join batches b on b.id = s.batch_id where s.view_token = $1`,
     [token],
@@ -28,6 +29,11 @@ export default async function ParentView({ params, searchParams }: { params: Pro
   if (!s) notFound();
 
   const settings = await getSettings();
+  const online = onlinePaymentsEnabled();
+  // A payment may have gone through without its confirmation reaching us yet: check open links.
+  if (online) await syncOpenLinks(s.id, 48);
+  const paidFlag = one(sp.paid);
+  const payErr = one(sp.payerr) === "1";
   const now = currentMonth();
   const reqMonth = one(sp.m);
   const month = isMonth(reqMonth) && reqMonth <= now ? reqMonth : now;
@@ -70,11 +76,26 @@ export default async function ParentView({ params, searchParams }: { params: Pro
 
       {!s.active && <div className="flash flash-info">This student is no longer active at the academy.</div>}
 
+      {paidFlag === "1" && fee.state === "cleared" && (
+        <div className="flash flash-ok" role="status">Payment received. Thank you!</div>
+      )}
+      {paidFlag === "pending" && fee.state !== "cleared" && (
+        <div className="flash flash-info" role="status">
+          We haven&apos;t received confirmation of your payment yet. It usually takes a minute: refresh this page shortly. If money was taken from your account, it will show here automatically.
+        </div>
+      )}
+      {payErr && <div className="flash flash-bad" role="alert">Online payment isn&apos;t available right now. Please try again later or pay the usual way.</div>}
+
       <div className="fee-banner" style={bannerStyle}>
         {fee.label}
-        {fee.state !== "cleared" && (
+        {fee.state !== "cleared" && online && s.active && s.monthly_fee > 0 ? (
+          <form method="post" action={`/p/${token}/pay`} style={{ marginTop: 10 }}>
+            <button className="btn btn-primary btn-block" type="submit">Pay fees online (UPI, GPay, PhonePe, card)</button>
+            <small style={{ marginTop: 6 }}>Paid online? This page updates to “Fees cleared” by itself. No screenshot needed.</small>
+          </form>
+        ) : fee.state !== "cleared" ? (
           <small>When paying, write “No. {s.student_no}” in the UPI note and share the screenshot in the academy group.</small>
-        )}
+        ) : null}
       </div>
 
       <div className="card">

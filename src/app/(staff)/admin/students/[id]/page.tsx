@@ -7,6 +7,7 @@ import { feeStatus, rupees } from "@/lib/fees";
 import { getSettings } from "@/lib/settings";
 import { feeChipClass, feeChipText, type StudentRow } from "@/lib/students";
 import { baseUrl, waLink, type SP } from "@/lib/nav";
+import { onlinePaymentsEnabled } from "@/lib/razorpay";
 import { Flash } from "@/components/Flash";
 import { ConfirmButton, CopyButton } from "@/components/ClientBits";
 import { StudentFields } from "../StudentForm";
@@ -25,7 +26,7 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
   );
   if (!s) notFound();
 
-  const [settings, batches, pays, att] = await Promise.all([
+  const [settings, batches, pays, att, links] = await Promise.all([
     getSettings(),
     q<{ id: number; name: string }>("select id, name from batches order by name"),
     q<Pay>(
@@ -38,7 +39,13 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
         where a.student_id = $1 order by a.date desc limit 60`,
       [s.id],
     ),
+    q<{ id: number; months: string[]; total: number; status: string; payment_id: string | null; short_url: string; created: string }>(
+      `select id, months, total, status, payment_id, short_url, to_char(created_at, 'YYYY-MM-DD') as created
+         from online_payments where student_id = $1 order by id desc limit 10`,
+      [s.id],
+    ),
   ]);
+  const online = onlinePaymentsEnabled();
 
   const fee = feeStatus(s.fees_from, pays.map((p) => p.month), settings.feeDueDay);
   const now = currentMonth();
@@ -51,7 +58,12 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
   const waText =
     `Hello${s.parent_name ? " " + s.parent_name : ""}, this is ${settings.academyName}. ` +
     `You can see ${s.name}'s attendance and fee status any time here: ${url}\n` +
-    `When paying fees, please write "No. ${s.student_no}" in the UPI note and share the screenshot in the group.`;
+    (online
+      ? `You can also pay fees online from that page, and it updates automatically.`
+      : `When paying fees, please write "No. ${s.student_no}" in the UPI note and share the screenshot in the group.`);
+  const remindText =
+    `Hello${s.parent_name ? " " + s.parent_name : ""}, a gentle reminder from ${settings.academyName}: ${s.name}'s fees are due (${fee.unpaidMonths.map(monthLabel).join(", ")}). ` +
+    (online ? `You can pay online here: ${url}` : `Please write "No. ${s.student_no}" in the UPI note and share the screenshot in the group. Status: ${url}`);
   const presentCount = att.filter((a) => a.status === "present").length;
   const back = `/admin/students/${s.id}`;
 
@@ -91,7 +103,12 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
 
       <div className="card" id="fees">
         <h2>Fees <span className="muted" style={{ fontWeight: 400, fontSize: ".9rem" }}>· monthly {rupees(s.monthly_fee)}</span></h2>
-        <p style={{ fontSize: ".9rem" }}>Parents see: <b>{fee.label}</b></p>
+        <div className="row spread" style={{ marginBottom: 10 }}>
+          <span style={{ fontSize: ".9rem" }}>Parents see: <b>{fee.label}</b></span>
+          {fee.state !== "cleared" && (
+            <a className="btn btn-sm btn-wa" href={waLink(s.parent_phone, remindText, settings.countryCode)} target="_blank" rel="noopener noreferrer">Send fee reminder</a>
+          )}
+        </div>
         <div className="table-wrap">
           <table>
             <thead><tr><th>Month</th><th>Status</th><th></th></tr></thead>
@@ -149,6 +166,32 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
           </table>
         </div>
       </div>
+
+      {links.length > 0 && (
+        <div className="card">
+          <h2>Online payment links</h2>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Made</th><th>Months</th><th className="num">Amount</th><th>Status</th></tr></thead>
+              <tbody>
+                {links.map((l) => (
+                  <tr key={l.id}>
+                    <td>{l.created}</td>
+                    <td>{l.months.map(monthLabel).join(", ")}</td>
+                    <td className="num">{rupees(l.total)}</td>
+                    <td>
+                      <span className={l.status === "paid" ? "chip chip-ok" : l.status === "created" ? "chip chip-warn" : "chip chip-muted"}>
+                        {l.status === "created" ? "waiting" : l.status}
+                      </span>
+                      {l.payment_id && <><br /><small>{l.payment_id}</small></>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <h2>Recent attendance <span className="muted" style={{ fontWeight: 400, fontSize: ".9rem" }}>· {presentCount}/{att.length} present in last {att.length} marked sessions</span></h2>

@@ -42,3 +42,21 @@ export async function undoPayment(fd: FormData) {
   await q("delete from payments where student_id = $1 and month = $2", [studentId, month]);
   go(back, { ok: `Payment for ${isMonth(month) ? monthLabel(month) : month} removed.` });
 }
+
+export async function checkOnlinePayments(fd: FormData) {
+  await requireHead();
+  const back = safeBack(fd, "/admin/fees");
+  const { onlinePaymentsEnabled, syncOpenLinks } = await import("@/lib/razorpay");
+  if (!onlinePaymentsEnabled()) go(back, { err: "Online payments aren't set up." });
+  const before = await q1<{ n: number }>("select count(*)::int as n from online_payments where status = 'paid'");
+  await syncOpenLinks();
+  const after = await q1<{ n: number }>("select count(*)::int as n from online_payments where status = 'paid'");
+  const found = (after?.n ?? 0) - (before?.n ?? 0);
+  go(back, { ok: found ? `Found ${found} new online payment${found > 1 ? "s" : ""}.` : "Checked with Razorpay: no new payments." });
+}
+
+export async function dismissConflict(fd: FormData) {
+  await requireHead();
+  await q("update online_payments set conflict_months = '{}' where id = $1", [Number(fd.get("id"))]);
+  go(safeBack(fd, "/admin/fees"), { ok: "Dismissed." });
+}

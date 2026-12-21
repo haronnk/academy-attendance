@@ -4,7 +4,10 @@ import { q } from "@/lib/db";
 import { addMonths, currentMonth, isMonth, monthLabel, today } from "@/lib/dates";
 import { rupees } from "@/lib/fees";
 import { studentsWithFees, feeChipClass, feeChipText } from "@/lib/students";
-import { one, type SP } from "@/lib/nav";
+import { baseUrl, one, waLink, type SP } from "@/lib/nav";
+import { getSettings } from "@/lib/settings";
+import { onlinePaymentsEnabled } from "@/lib/razorpay";
+import { OnlinePanel } from "../OnlinePanel";
 import { Flash } from "@/components/Flash";
 import { ConfirmButton } from "@/components/ClientBits";
 import { markPaid, undoPayment } from "../fee-actions";
@@ -17,13 +20,25 @@ export default async function FeesPage({ searchParams }: { searchParams: SP }) {
   const show = one(sp.show) ?? "all";
   const search = (one(sp.q) ?? "").trim().toLowerCase();
 
-  const [all, pays] = await Promise.all([
+  const [all, pays, settings, base] = await Promise.all([
     studentsWithFees({ activeOnly: true }),
     q<{ student_id: number; amount: number; method: string; reference: string; paid_on: string }>(
       "select student_id, amount, method, reference, paid_on from payments where month = $1",
       [month],
     ),
+    getSettings(),
+    baseUrl(),
   ]);
+  const online = onlinePaymentsEnabled();
+  const reminder = (s: (typeof all)[number]) =>
+    waLink(
+      s.parent_phone,
+      `Hello${s.parent_name ? " " + s.parent_name : ""}, a gentle reminder from ${settings.academyName}: ${s.name}'s fees are due (${s.fee.unpaidMonths.map(monthLabel).join(", ")}). ` +
+        (online
+          ? `You can pay online here and it updates automatically: ${base}/p/${s.view_token}`
+          : `Please write "No. ${s.student_no}" in the UPI note and share the screenshot in the group. Status: ${base}/p/${s.view_token}`),
+      settings.countryCode,
+    );
   const paidMap = new Map(pays.map((p) => [p.student_id, p]));
   const enrolled = all.filter((s) => s.fees_from <= month);
 
@@ -66,6 +81,8 @@ export default async function FeesPage({ searchParams }: { searchParams: SP }) {
         <div className="stat"><div className="n">{rupees(Math.max(0, expected - collected))}</div><div className="l">Still expected</div></div>
       </div>
 
+      <OnlinePanel back={back} />
+
       <div className="card">
         <form method="get" className="row" style={{ marginBottom: 12 }}>
           <input type="hidden" name="month" value={month} />
@@ -100,6 +117,7 @@ export default async function FeesPage({ searchParams }: { searchParams: SP }) {
                         {p ? (
                           <>
                             <span className="chip chip-ok">{p.method === "Waived" ? "Waived" : rupees(p.amount)}</span>
+                            {p.method === "Online" && <> <span className="chip chip-muted">auto</span></>}
                             <br /><small>{p.method}{p.reference ? ` · ${p.reference}` : ""} · {p.paid_on}</small>
                           </>
                         ) : (
@@ -124,6 +142,9 @@ export default async function FeesPage({ searchParams }: { searchParams: SP }) {
                             <input type="hidden" name="back" value={back} />
                             <button className="btn btn-sm btn-ok" type="submit" title={`Record ${rupees(s.monthly_fee)} by UPI today`}>Mark paid</button>
                             <Link className="btn btn-sm" href={`/admin/students/${s.id}#fees`}>Other…</Link>
+                            {s.fee.state !== "cleared" && (
+                              <a className="btn btn-sm btn-wa" href={reminder(s)} target="_blank" rel="noopener noreferrer" title="Send a fee reminder on WhatsApp">Remind</a>
+                            )}
                           </form>
                         )}
                       </td>

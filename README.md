@@ -14,6 +14,24 @@ Attendance and fee tracking for a coaching academy, built for sharing on WhatsAp
 - **Fees:** A parent posts a UPI screenshot in the group with the student number in the note. The head coach opens *Fees*, types the number, checks the money arrived in the bank app, and taps **Mark paid**. The parent's page shows "Fees cleared" right away. Use *Other…* for cash, a different amount, a UPI reference or a waiver.
 - **Sending parent links:** *Students* → open a student → **Send on WhatsApp**. This opens WhatsApp with the parent's number and a message that has the link in it. If a link gets forwarded, tap **Reset link** to stop the old one working and send the new one.
 
+## Online payments (optional, Razorpay)
+
+When this is switched on, a parent whose fees are due sees a **Pay fees online** button on their page. It opens a Razorpay payment page for everything owed (UPI, GPay, PhonePe, cards). When the payment goes through, the months are marked paid automatically and the page says "Fees cleared". No screenshot, no typing.
+
+- **Nothing is trusted blindly.** Whichever way news of a payment arrives (the parent coming back, Razorpay's webhook, or the head coach's *Check with Razorpay now* button), the app asks Razorpay's API whether the link is really paid, in full, before recording anything.
+- **Amounts stay off the parent page.** The amount appears only on Razorpay's own checkout, which the parent needs in order to pay.
+- **Double payments are flagged.** If a coach marks a month paid by hand and the parent also pays online, the Fees page shows a red "Possible double payment" note so you can refund through Razorpay.
+- Payments recorded this way show as method **Online**, tagged *auto*, with the Razorpay payment ID.
+- The *Remind* button on the Fees page, and *Send fee reminder* on a student's page, open WhatsApp with a reminder message and the parent's link.
+
+**Turning it on:**
+1. Create a [Razorpay](https://razorpay.com) account and complete KYC (PAN and bank account). Check their current fees for UPI and cards on their pricing page.
+2. Razorpay dashboard → *Account & Settings* → *API Keys*: generate keys. Add `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` to your hosting environment variables. Use **Test mode** keys first. Test payments don't move real money.
+3. Razorpay → *Account & Settings* → *Webhooks*: add `https://<your-site>/api/razorpay/webhook`, tick the **payment_link.paid** event, choose a secret, and put the same secret in `RAZORPAY_WEBHOOK_SECRET`. The app works without the webhook, but payments then only clear when the parent returns to their page or you tap *Check with Razorpay now*.
+4. Redeploy. *Settings* in the app shows whether payment links and the webhook are on.
+
+If the keys aren't set, the button doesn't appear and everything works as before: screenshots plus one-tap *Mark paid*.
+
 ## Fee rules
 
 - Every student owes one payment per month, from their "Fees count from" month onwards.
@@ -53,8 +71,7 @@ Open http://localhost:3000. With no `DATABASE_URL`, data is kept in a local `.da
 - Parent links are random 22-character tokens that can't be guessed. They work like passwords: anyone holding one can view that child's page. Pages carry `noindex` and `no-referrer`.
 - Children's data: in India the DPDP Act 2023 requires parents' consent before processing a child's data. Tell parents what is stored (name, attendance, fee status) when you share their link.
 
-## Not built yet (Phase 2 ideas)
+## Not built yet
 
-- Payments that confirm themselves, through a payment gateway (Razorpay or Cashfree) with a link or QR per student carrying the student number.
 - Monthly attendance report export (CSV or PDF).
 - Bulk WhatsApp reminders for overdue fees.

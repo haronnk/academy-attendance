@@ -2,6 +2,8 @@ import { requireHead } from "@/lib/auth";
 import { clampInt, getSettings, saveSettings } from "@/lib/settings";
 import { go, str, type SP } from "@/lib/nav";
 import { Flash } from "@/components/Flash";
+import { baseUrl } from "@/lib/nav";
+import { onlinePaymentsEnabled } from "@/lib/razorpay";
 
 async function save(fd: FormData) {
   "use server";
@@ -19,6 +21,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: SP 
   await requireHead();
   const sp = await searchParams;
   const s = await getSettings();
+  const online = onlinePaymentsEnabled();
+  const webhook = !!process.env.RAZORPAY_WEBHOOK_SECRET;
+  const base = await baseUrl();
   return (
     <div className="narrow">
       <div className="page-head"><h1>Settings</h1></div>
@@ -42,6 +47,24 @@ export default async function SettingsPage({ searchParams }: { searchParams: SP 
         </div>
         <button className="btn btn-primary" type="submit">Save</button>
       </form>
+
+      <div className="card">
+        <h2>Online payments (Razorpay)</h2>
+        <p>
+          Payment links: {online ? <span className="chip chip-ok">On</span> : <span className="chip chip-muted">Off</span>}{" "}
+          Webhook: {webhook ? <span className="chip chip-ok">On</span> : <span className="chip chip-warn">Not set</span>}
+        </p>
+        {!online && (
+          <p className="muted" style={{ fontSize: ".9rem" }}>
+            To turn on, add <code>RAZORPAY_KEY_ID</code> and <code>RAZORPAY_KEY_SECRET</code> (Razorpay dashboard → Account &amp; Settings → API Keys) to the hosting settings and redeploy.
+          </p>
+        )}
+        <p className="muted" style={{ fontSize: ".9rem" }}>
+          {webhook ? "Razorpay tells the app the moment a parent pays." : "Without the webhook, payments still clear when the parent returns to their page, or when you tap “Check with Razorpay now” on the Fees page. The webhook makes it instant and reliable."}
+          {" "}In Razorpay → Account &amp; Settings → Webhooks, add this URL with the <b>payment_link.paid</b> event, and put the same secret in <code>RAZORPAY_WEBHOOK_SECRET</code>:
+        </p>
+        <div className="linkbox">{base}/api/razorpay/webhook</div>
+      </div>
     </div>
   );
 }

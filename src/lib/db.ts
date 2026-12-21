@@ -78,6 +78,24 @@ create table if not exists settings (
   key text primary key,
   value text not null
 );
+
+-- Online payments (Razorpay Payment Links). One row per link handed to a parent.
+create table if not exists online_payments (
+  id serial primary key,
+  student_id int not null references students(id) on delete cascade,
+  months text[] not null,
+  amounts int[] not null,
+  total int not null,
+  link_id text not null unique,
+  reference_id text not null unique,
+  short_url text not null,
+  status text not null default 'created',
+  payment_id text,
+  conflict_months text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  paid_at timestamptz
+);
+create index if not exists online_payments_student_idx on online_payments(student_id, status);
 `;
 
 async function makeRunner(): Promise<Runner> {
